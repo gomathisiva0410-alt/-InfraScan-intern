@@ -1,0 +1,68 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: infrascan-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-infrascan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-infrascan}
+      POSTGRES_DB: ${POSTGRES_DB:-infrascan}
+    ports:
+      - "5432:5432"
+    volumes:
+      - infrascan_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-infrascan} -d ${POSTGRES_DB:-infrascan}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: infrascan-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_NAME: InfraScan API
+      ENVIRONMENT: production
+      DEBUG: "false"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-infrascan}:${POSTGRES_PASSWORD:-infrascan}@db:5432/${POSTGRES_DB:-infrascan}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production-32chars-minimum}
+      CORS_ORIGINS: http://localhost,http://localhost:80,http://localhost:5173
+      STORAGE_DIR: /app/storage
+      MODEL_WEIGHTS_DIR: /app/weights
+    ports:
+      - "8000:8000"
+    volumes:
+      - infrascan_storage:/app/storage
+      - ./backend/weights:/app/weights
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: infrascan-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  infrascan_pgdata:
+  infrascan_storage:
